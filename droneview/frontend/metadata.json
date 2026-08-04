@@ -1,0 +1,6 @@
+{
+  "name": "SecuriKin",
+  "description": "Building safer communities together through high-fidelity data, real-time reporting, and authoritative public safety intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/* Clean up Google Maps warnings, banners, and grey overlays */
+.gm-style-pbc {
+  display: none !important;
+}
+.gm-style-cc {
+  display: none !important;
+}
+.gm-err-container, .gm-err-content {
+  display: none !important;
+}
+/* Un-grey map tiles if darkened */
+.gm-style > div:first-child {
+  opacity: 1 !important;
+}
+/* Hide the top popup banner warning */
+.gm-style iframe + div {
+  display: none !important;
+}
+div[style*="z-index: 10000"] {
+  display: none !important;
+}
+div[style*="opacity: 0.45"] {
+  opacity: 1 !important;
+  background-color: transparent !important;
+}
+
