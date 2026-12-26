@@ -44,11 +44,11 @@ Run inside `<app>/frontend` or `<app>/backend`:
 ```
 npm install                 # per app, frontend and backend separately
 npm run dev                 # frontend: vite on its port; backend: nodemon src/index.js
-npm run lint                # frontend only: tsc --noEmit (the only automated check)
+npm run lint                # frontend only: tsc --noEmit
 npm run build               # frontend only: vite build -> dist/
 start_all.bat | start_all.ps1   # repo root: start all six processes in separate windows
 ```
-No automated test suite exists yet — see `docs/TESTING.md`.
+`npm test` in `droneview/backend` runs the flight simulation tests; nothing else is covered yet — see `docs/TESTING.md`.
 
 ## Conventions
 - **Duplicated code must stay in sync.** `backend/src/config/initDb.js`, `config/db.js`,
