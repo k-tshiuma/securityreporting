@@ -19,5 +19,5 @@ CLAUDE.local.md
 .DS_Store
 Thumbs.db
 
-# NOTE: backend .env files and backend node_modules/ are already tracked; this file does not
+# NOTE: backend node_modules/ are already tracked; this file does not
 # untrack them. See docs/PROJECT_STATUS.md "Known issues".

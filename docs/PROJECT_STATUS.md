@@ -25,7 +25,9 @@ Without it the apps still work, and the map area shows "Map unavailable".
   Their values are also simulated, not taken from real incident dates.
 - Markers at the same coordinates hide each other: idle drones at one station, and incidents in one commune
   when the reporter did not move the pin. Accepted as is (2026-12-27).
-- Backend `.env` files and backend `node_modules/` are tracked in git.
+- Backend `node_modules/` are tracked in git.
+- Backend `.env` files are no longer tracked, but remain in the history from the first commit. A fresh clone must
+  create them (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`; defaults in `backend/src/config/db.js`).
 - `CLAUDE.md` links to docs that do not exist yet (PROJECT_OVERVIEW, ARCHITECTURE, DATABASE, DEVELOPMENT, TESTING).
 - No automated tests.
 
