@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Incident } from '../types';
 import { 
   UserSquare, 
@@ -17,6 +17,7 @@ import {
   Navigation,
   Phone
 } from 'lucide-react';
+import { useMapbox } from '../lib/mapbox';
 
 interface IncidentReportingViewProps {
   onAddIncident: (incident: Incident) => void;
@@ -42,7 +43,10 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
   const [quartier, setQuartier] = useState('');
   const [avenue, setAvenue] = useState('');
   const [houseNumber, setHouseNumber] = useState('');
-  const [gpsCoordinates, setGpsCoordinates] = useState('-4.3245, 15.3012');
+  const [communeCoordinates, setCommuneCoordinates] = useState('-4.3245, 15.3012');
+  // Exact spot set by dragging the map pin; overrides the commune default until reset
+  const [pinnedCoordinates, setPinnedCoordinates] = useState<string | null>(null);
+  const gpsCoordinates = pinnedCoordinates ?? communeCoordinates;
 
   // Incident Details State
   const [incidentType, setIncidentType] = useState('KULUNA Activity');
@@ -54,6 +58,11 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
 
   // Loading / Submit control
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Map state
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const { map, mapError } = useMapbox(mapContainer);
+  const markerRef = useRef<any>(null);
 
   // Auto-updating active clock handler
   useEffect(() => {
@@ -80,27 +89,51 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
   // Set default GPS positions dynamically depending on Commune
   useEffect(() => {
     if (!commune) {
-      setGpsCoordinates('-4.3245, 15.3012 (Kinshasa Default)');
+      setCommuneCoordinates('-4.3245, 15.3012 (Kinshasa Default)');
       return;
     }
 
     const c = commune.trim().toLowerCase();
     if (c.includes('gombe')) {
-      setGpsCoordinates('-4.3160, 15.3120 (Verified Haut-Gombe)');
+      setCommuneCoordinates('-4.3160, 15.3120 (Verified Haut-Gombe)');
     } else if (c.includes('lingwala')) {
-      setGpsCoordinates('-4.3245, 15.3012 (Verified Lingwala Central)');
+      setCommuneCoordinates('-4.3245, 15.3012 (Verified Lingwala Central)');
     } else if (c.includes('limete')) {
-      setGpsCoordinates('-4.3420, 15.3210 (Verified Limete Zone)');
+      setCommuneCoordinates('-4.3420, 15.3210 (Verified Limete Zone)');
     } else if (c.includes('banda')) {
-      setGpsCoordinates('-4.3310, 15.2980 (Verified Bandalungwa)');
+      setCommuneCoordinates('-4.3310, 15.2980 (Verified Bandalungwa)');
     } else {
       // Calculate dynamic pseudorandom but valid Kinshasa ranges
       const seed = c.charCodeAt(0) || 1;
       const decLat = (-4.31 - (seed % 10) * 0.015).toFixed(4);
       const decLong = (15.28 + (seed % 8) * 0.012).toFixed(4);
-      setGpsCoordinates(`${decLat}, ${decLong} (Calibrated GPS)`);
+      setCommuneCoordinates(`${decLat}, ${decLong} (Calibrated GPS)`);
     }
   }, [commune]);
+
+  // Keep the map marker and view on the coordinates that will be submitted
+  useEffect(() => {
+    if (!map) {
+      markerRef.current = null;
+      return;
+    }
+    const { mapboxgl } = window as any;
+    const [lat, lng] = gpsCoordinates.split(',').map(parseFloat);
+    if (!markerRef.current) {
+      const marker = new mapboxgl.Marker({ color: '#bb0112', draggable: true }).setLngLat([lng, lat]).addTo(map);
+      marker.on('dragend', () => {
+        const spot = marker.getLngLat();
+        setPinnedCoordinates(`${spot.lat.toFixed(6)}, ${spot.lng.toFixed(6)} (Set on map)`);
+      });
+      markerRef.current = marker;
+    } else {
+      markerRef.current.setLngLat([lng, lat]);
+    }
+    // Leave the view where the reporter placed the pin
+    if (!pinnedCoordinates) {
+      map.flyTo({ center: [lng, lat], zoom: commune ? 14 : 12 });
+    }
+  }, [map, gpsCoordinates]);
 
   // Compute closest police station dynamically
   const nearestStation: LocalStationInfo = useMemo(() => {
@@ -194,7 +227,7 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
   };
 
   return (
-    <div className="space-y-6 md:space-y-8 max-w-7xl mx-auto w-full text-left">
+    <div className="space-y-6 md:space-y-8 max-w-[1500px] mx-auto w-full text-left h-full overflow-y-auto pr-2 pb-4">
       
       {/* Intro section */}
       <div>
@@ -204,9 +237,10 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
 
       {/* Main Grid form inputs */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        
+        {/* LEFT COLUMN */}
+        <div className="lg:col-span-3 flex flex-col gap-6">
         {/* LEFT COMPONENT: REPORTER METRICS (Col 1-4) */}
-        <section className="lg:col-span-4 bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
+        <section className="bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
           <div className="space-y-4">
             <div className="flex items-center gap-2 mb-2 text-black">
               <UserSquare className="w-5 h-5" />
@@ -265,108 +299,15 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
           </p>
         </section>
 
-        {/* RIGHT COMPONENT: LOCATION SPECS (Col 5-12) */}
-        <section className="lg:col-span-8 bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 mb-2 text-black">
-              <MapPin className="w-5 h-5" />
-              <h3 className="font-bold text-sm tracking-wide uppercase">Incident Location</h3>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              
-              {/* Location textual input grids */}
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Commune</label>
-                    <input 
-                      type="text" 
-                      value={commune}
-                      onChange={(e) => setCommune(e.target.value)}
-                      placeholder="e.g. Lingwala"
-                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Quartier</label>
-                    <input 
-                      type="text" 
-                      value={quartier}
-                      onChange={(e) => setQuartier(e.target.value)}
-                      placeholder="District name"
-                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="col-span-2 space-y-1">
-                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Avenue</label>
-                    <input 
-                      type="text" 
-                      value={avenue}
-                      onChange={(e) => setAvenue(e.target.value)}
-                      placeholder="Street name"
-                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">House #</label>
-                    <input 
-                      type="text" 
-                      value={houseNumber}
-                      onChange={(e) => setHouseNumber(e.target.value)}
-                      placeholder="123"
-                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3 bg-[#f2f4f6] rounded-lg border border-[#c6c6ca] flex items-center gap-3">
-                  <Navigation className="w-4 h-4 text-[#bb0112]" />
-                  <span className="text-[11px] font-bold font-mono text-[#45474a]">
-                    GPS: {gpsCoordinates}
-                  </span>
-                </div>
-              </div>
-
-              {/* Mini Map Placeholder with crosshair */}
-              <div className="h-44 md:h-auto min-h-[170px] bg-[#e0e3e5] rounded-xl overflow-hidden border border-[#c6c6ca] relative flex items-center justify-center">
-                {/* SVG Mini Kinshasa Local grid */}
-                <svg className="absolute inset-0 w-full h-full text-white/40" xmlns="http://www.w3.org/2000/svg">
-                  <rect width="100%" height="100%" fill="#e6e8ea" />
-                  <line x1="50" y1="0" x2="50" y2="100%" stroke="currentColor" strokeWidth="2" />
-                  <line x1="140" y1="0" x2="140" y2="100%" stroke="currentColor" strokeWidth="1.5" />
-                  <line x1="240" y1="0" x2="240" y2="100%" stroke="currentColor" strokeWidth="1" />
-                  <line x1="0" y1="40" x2="100%" y2="40" stroke="currentColor" strokeWidth="1.5" />
-                  <line x1="0" y1="120" x2="100%" y2="120" stroke="currentColor" strokeWidth="2" />
-                  <path d="M0 0 L 300 200" stroke="currentColor" strokeWidth="4" opacity="0.15" />
-                </svg>
-
-                {/* Concentric red targeting radar rings */}
-                <div className="absolute w-8 h-8 rounded-full border border-[#bb0112]/40 bg-[#bb0112]/10 animate-ping" />
-                <div className="absolute w-4 h-4 rounded-full border-2 border-[#bb0112] bg-[#bb0112]/20 flex items-center justify-center shadow-md">
-                  <span className="w-1 h-1 bg-[#bb0112] rounded-full" />
-                </div>
-                
-                <span className="absolute bottom-2 left-2 bg-black/80 text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md">
-                  Target Centered
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
         {/* BOTTOM LEFT COMPONENT: INCIDENT SPECS (Col 1-8) */}
-        <section className="lg:col-span-8 bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
+        <section className="bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
           <div className="space-y-5">
             <div className="flex items-center gap-2 text-black mb-1">
               <FileText className="w-5 h-5" />
               <h3 className="font-bold text-sm tracking-wide uppercase">Incident Details</h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-6">
               
               <div className="space-y-4">
                 {/* Incident Type Select dropdown */}
@@ -492,8 +433,140 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
           </div>
         </section>
 
+        </div>
+
+        {/* MIDDLE COLUMN */}
+        <div className="lg:col-span-6 flex flex-col gap-6">
+        {/* RIGHT COMPONENT: LOCATION SPECS (Col 5-12) */}
+        <section className="bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 mb-2 text-black">
+              <MapPin className="w-5 h-5" />
+              <h3 className="font-bold text-sm tracking-wide uppercase">Incident Location</h3>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              
+              {/* Location textual input grids */}
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Commune</label>
+                    <input 
+                      type="text" 
+                      value={commune}
+                      onChange={(e) => setCommune(e.target.value)}
+                      placeholder="e.g. Lingwala"
+                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Quartier</label>
+                    <input 
+                      type="text" 
+                      value={quartier}
+                      onChange={(e) => setQuartier(e.target.value)}
+                      placeholder="District name"
+                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="col-span-2 space-y-1">
+                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">Avenue</label>
+                    <input 
+                      type="text" 
+                      value={avenue}
+                      onChange={(e) => setAvenue(e.target.value)}
+                      placeholder="Street name"
+                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#45474a] uppercase tracking-wider">House #</label>
+                    <input 
+                      type="text" 
+                      value={houseNumber}
+                      onChange={(e) => setHouseNumber(e.target.value)}
+                      placeholder="123"
+                      className="w-full px-3 py-2 bg-[#f7f9fb] border border-[#c6c6ca] rounded-lg text-sm text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 bg-[#f2f4f6] rounded-lg border border-[#c6c6ca] flex items-center gap-3">
+                  <Navigation className="w-4 h-4 text-[#bb0112]" />
+                  <span className="text-[11px] font-bold font-mono text-[#45474a]">
+                    GPS: {gpsCoordinates}
+                  </span>
+                </div>
+                {map && !mapError && (
+                  <p className="text-[11px] text-[#45474a]">
+                    {pinnedCoordinates ? (
+                      <button
+                        type="button"
+                        onClick={() => setPinnedCoordinates(null)}
+                        className="font-bold text-[#bb0112] hover:underline"
+                      >
+                        Reset pin to commune
+                      </button>
+                    ) : (
+                      'Drag the red pin to the exact spot of the incident.'
+                    )}
+                  </p>
+                )}
+              </div>
+
+              {/* Mini Map using Mapbox */}
+              <div className="h-44 md:h-auto min-h-[170px] rounded-xl overflow-hidden border border-[#c6c6ca] relative">
+                <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
+                {mapError && (
+                  <div className="absolute inset-0 z-10 flex items-center justify-center p-4 text-center text-xs font-semibold text-[#45474a] bg-[#eceef0]">
+                    {mapError}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SUBMISSION BAR */}
+        <div className="flex flex-col items-center gap-3 pt-6 border-t border-[#c6c6ca]">
+          <button 
+            type="submit"
+            disabled={isSubmitting}
+            className={`w-full bg-[#191c1e] text-white py-4 px-8 rounded-full font-bold text-base hover:bg-black active:scale-95 transition-all flex items-center justify-center gap-3 shadow-md ${
+              isSubmitting ? 'opacity-8 w-full cursor-not-allowed' : ''
+            }`}
+          >
+            {isSubmitting ? (
+              <>
+                <svg className="animate-spin h-5 w-5 text-white" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                Transmitting Report...
+              </>
+            ) : (
+              <>
+                Submit Report
+                <Send className="w-5 h-5 fill-current" />
+              </>
+            )}
+          </button>
+          
+          <p className="text-xs text-[#45474a] flex items-center gap-1.5">
+            <AlertOctagon className="w-3.5 h-3.5 text-[#bb0112]" />
+            All reports are encrypted and routed immediately to Regional Command Dispatch.
+          </p>
+        </div>
+        </div>
+
+        {/* RIGHT COLUMN */}
+        <div className="lg:col-span-3 flex flex-col gap-6">
         {/* BOTTOM RIGHT COMPONENT: POLICE ENFORCEMENT STATION MATRIX (Col 9-12) */}
-        <section className="lg:col-span-4 bg-[#1a1c1f] text-white p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
+        <section className="bg-[#1a1c1f] text-white p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-all text-left">
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-white pb-3 border-b border-neutral-800">
               <ShieldAlert className="w-5 h-5 text-[#c6c6ca]" />
@@ -535,35 +608,6 @@ export default function IncidentReportingView({ onAddIncident }: IncidentReporti
           </div>
         </section>
 
-        {/* SUBMISSION BAR */}
-        <div className="lg:col-span-12 flex flex-col items-center gap-3 pt-6 border-t border-[#c6c6ca]">
-          <button 
-            type="submit"
-            disabled={isSubmitting}
-            className={`w-full max-w-md bg-[#191c1e] text-white py-4 px-8 rounded-full font-bold text-base hover:bg-black active:scale-95 transition-all flex items-center justify-center gap-3 shadow-md ${
-              isSubmitting ? 'opacity-8 w-full cursor-not-allowed' : ''
-            }`}
-          >
-            {isSubmitting ? (
-              <>
-                <svg className="animate-spin h-5 w-5 text-white" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                Transmitting Report...
-              </>
-            ) : (
-              <>
-                Submit Report
-                <Send className="w-5 h-5 fill-current" />
-              </>
-            )}
-          </button>
-          
-          <p className="text-xs text-[#45474a] flex items-center gap-1.5">
-            <AlertOctagon className="w-3.5 h-3.5 text-[#bb0112]" />
-            All reports are encrypted and routed immediately to Regional Command Dispatch.
-          </p>
         </div>
       </form>
     </div>

@@ -9,7 +9,6 @@ import {
   AlertTriangle, 
   Clock, 
   MapPin, 
-  Layers, 
   Activity, 
   Flame, 
   CheckCircle2, 
@@ -21,6 +20,7 @@ import {
   Info
 } from 'lucide-react';
 import { getRelativeTimeString } from '../data';
+import { KINSHASA_CENTER, KINSHASA_ZOOM, useMapbox } from '../lib/mapbox';
 
 interface DashboardViewProps {
   incidents: Incident[];
@@ -32,12 +32,9 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
   const [communeFilter, setCommuneFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIncidentOnMap, setSelectedIncidentOnMap] = useState<Incident | null>(null);
-  const [hoveredMapLocation, setHoveredMapLocation] = useState<string | null>(null);
-  const [mapStyle, setMapStyle] = useState<'silver' | 'satellite'>('silver');
-
-  const mapRef = useRef<HTMLDivElement>(null);
-  const [mapInstance, setMapInstance] = useState<any>(null);
-  const [leafletLoaded, setLeafletLoaded] = useState(false);
+  
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const { map, mapError } = useMapbox(mapContainer);
   const markersRef = useRef<any[]>([]);
 
   // useEffect hooks and map control handlers are defined below to ensure all useMemo dependencies are fully declared.
@@ -176,78 +173,13 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
     return Math.max(...trendDaysData.map(d => d.value), 20);
   }, [trendDaysData]);
 
-  // Dynamically load Leaflet script and stylesheet
+  // Sync Markers with incidents
   useEffect(() => {
-    const win = window as any;
-    if (win.L) {
-      setLeafletLoaded(true);
-      return;
-    }
+    if (!map) return;
+    const { mapboxgl } = window as any;
 
-    // Load Leaflet CSS
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-    document.head.appendChild(link);
-
-    // Load Leaflet JS
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.onload = () => {
-      setLeafletLoaded(true);
-    };
-    script.onerror = () => {
-      console.error('Failed to load Leaflet script.');
-    };
-    document.head.appendChild(script);
-  }, []);
-
-  // Initialize Map
-  useEffect(() => {
-    if (!leafletLoaded || !mapRef.current || mapInstance) return;
-
-    const L = (window as any).L;
-    
-    // Initialize Leaflet map centered on Kinshasa
-    const map = L.map(mapRef.current, {
-      center: [-4.3245, 15.3012],
-      zoom: 12,
-      zoomControl: true,
-      attributionControl: false,
-    });
-
-    // Add standard Google Maps Roadmap tile layer (no watermark, no grey masks)
-    const tileLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-      maxZoom: 20,
-    }).addTo(map);
-
-    setMapInstance({ map, tileLayer });
-  }, [leafletLoaded, mapInstance]);
-
-  // Handle map style toggling (Roadmap vs Satellite Google Maps tiles)
-  useEffect(() => {
-    if (!mapInstance) return;
-    const { tileLayer } = mapInstance;
-    const url = mapStyle === 'satellite'
-      ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}' // Google hybrid satellite with labels
-      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}'; // Google roadmap
-    tileLayer.setUrl(url);
-  }, [mapInstance, mapStyle]);
-
-  // Sync Markers
-  useEffect(() => {
-    if (!mapInstance) return;
-
-    const L = (window as any).L;
-    const { map } = mapInstance;
-
-    // Clear existing markers
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
-
-    // Plot new markers
-    filteredIncidents.forEach(inc => {
+    markersRef.current.forEach(marker => marker.remove());
+    markersRef.current = filteredIncidents.map(inc => {
       const isHigh = inc.severity === 'HIGH';
       const isSelected = selectedIncidentOnMap?.id === inc.id;
 
@@ -255,84 +187,53 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
       const ringClass = isHigh ? 'bg-[#bb0112] animate-ping' : 'bg-[#d95f00] animate-pulse';
       const selectedClass = isSelected ? 'ring-4 ring-black scale-125 z-40' : '';
 
-      const html = `
-        <div class="relative -translate-x-1/2 -translate-y-1/2 group">
-          <!-- Ping pulser ring -->
-          <span class="absolute inline-flex h-10 w-10 -left-5 -top-5 rounded-full opacity-35 ${ringClass}"></span>
-
-          <!-- Pinpoint Core -->
+      // Mapbox centres the element on the coordinates, so it needs no translate of its own
+      const el = document.createElement('div');
+      el.innerHTML = `
+        <div class="relative group">
+          <span class="absolute -inset-3 rounded-full opacity-35 ${ringClass}"></span>
           <button
             type="button"
             class="relative w-4 h-4 rounded-full border-2 border-white shadow-md flex items-center justify-center transition-transform hover:scale-110 active:scale-95 ${colorClass} ${selectedClass}"
           >
             <span class="w-1.5 h-1.5 bg-white rounded-full"></span>
           </button>
-
-          <!-- Simple miniature hover popup name -->
-          <div class="absolute top-6 left-1/2 -translate-x-1/2 bg-[#191c1e] text-white text-[10px] whitespace-nowrap px-2 py-1 rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-30 font-semibold uppercase tracking-wider">
-            ${inc.type} - ${inc.commune}
-          </div>
+          <div data-label class="absolute top-6 left-1/2 -translate-x-1/2 bg-[#191c1e] text-white text-[10px] whitespace-nowrap px-2 py-1 rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-30 font-semibold uppercase tracking-wider"></div>
         </div>
       `;
+      // Public reports are untrusted input: set as text, never as HTML
+      el.querySelector('[data-label]')!.textContent = `${inc.type} - ${inc.commune}`;
+      el.addEventListener('click', () => setSelectedIncidentOnMap(inc));
 
-      const customIcon = L.divIcon({
-        html: html,
-        className: '', // Prevent default Leaflet styles
-        iconSize: [0, 0],
-      });
-
-      const marker = L.marker([inc.latitude || -4.3245, inc.longitude || 15.3012], {
-        icon: customIcon,
-      }).addTo(map);
-
-      marker.on('click', (e: any) => {
-        // Prevent map click handler from firing
-        if (e.originalEvent) {
-          e.originalEvent.stopPropagation();
-        }
-        setSelectedIncidentOnMap(inc);
-      });
-
-      marker.on('mouseover', () => {
-        setHoveredMapLocation(inc.commune);
-      });
-
-      marker.on('mouseout', () => {
-        setHoveredMapLocation(null);
-      });
-
-      markersRef.current.push(marker);
+      return new mapboxgl.Marker({ element: el })
+        .setLngLat([inc.longitude || KINSHASA_CENTER[0], inc.latitude || KINSHASA_CENTER[1]])
+        .addTo(map);
     });
-  }, [mapInstance, filteredIncidents, selectedIncidentOnMap]);
+  }, [map, filteredIncidents, selectedIncidentOnMap]);
 
   // Pan to selected incident or reset view
   useEffect(() => {
-    if (!mapInstance) return;
-    const { map } = mapInstance;
+    if (!map) return;
     if (selectedIncidentOnMap) {
-      map.setView([selectedIncidentOnMap.latitude || -4.3245, selectedIncidentOnMap.longitude || 15.3012], 14, { animate: true });
+      map.flyTo({
+        center: [selectedIncidentOnMap.longitude || KINSHASA_CENTER[0], selectedIncidentOnMap.latitude || KINSHASA_CENTER[1]],
+        zoom: 14
+      });
     } else {
-      map.setView([-4.3245, 15.3012], 12, { animate: true });
+      map.flyTo({ center: KINSHASA_CENTER, zoom: KINSHASA_ZOOM });
     }
-  }, [mapInstance, selectedIncidentOnMap]);
+  }, [map, selectedIncidentOnMap]);
 
   const handleRecenter = () => {
-    if (mapInstance) {
-      const { map } = mapInstance;
-      map.setView([-4.3245, 15.3012], 12, { animate: true });
-      setSelectedIncidentOnMap(null);
-    }
+    map?.flyTo({ center: KINSHASA_CENTER, zoom: KINSHASA_ZOOM });
+    setSelectedIncidentOnMap(null);
   };
 
   return (
-    <div className="space-y-6 md:space-y-8 max-w-7xl mx-auto w-full text-left">
+    <div className="space-y-4 max-w-7xl mx-auto w-full text-left flex flex-col lg:h-full">
       
       {/* Header section with analytical scope */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <h2 className="text-3xl font-bold text-black tracking-tight">Safety Analytics Dashboard</h2>
-          <p className="text-sm md:text-base text-[#45474a] mt-1">Real-time situational awareness and trend analysis.</p>
-        </div>
+      <div className="flex flex-col md:flex-row md:items-end justify-end gap-4 shrink-0">
 
         {/* Global Toolbar filters */}
         <div className="flex flex-wrap items-center gap-2">
@@ -372,7 +273,7 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
       </div>
 
       {/* Global search overlay for immediate access */}
-      <div className="relative">
+      <div className="relative shrink-0">
         <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#76777b] w-4.5 h-4.5" />
         <input 
           type="text"
@@ -392,7 +293,7 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
       </div>
 
       {/* Key Metric indicators panel */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 shrink-0">
         
         {/* Metric Card: Total Incidents */}
         <div className="bg-white border border-[#c6c6ca] p-5 rounded-xl flex flex-col justify-between hover:shadow-sm transition-shadow duration-150">
@@ -457,27 +358,16 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
         </div>
       </div>
 
-      {/* Main Grid: Map & Activity stream */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        
+      {/* Main Grid: Map & Analytics */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch flex-1 lg:min-h-[380px]">
         {/* Interactive map display of Kinshasa (Col 1-8) */}
-        <div className="lg:col-span-8 bg-white border border-[#c6c6ca] rounded-xl flex flex-col overflow-hidden justify-between min-h-[460px] relative">
+        <div className="lg:col-span-8 bg-white border border-[#c6c6ca] rounded-xl flex flex-col overflow-hidden min-h-0 relative">
           <div className="p-4 border-b border-[#c6c6ca] flex justify-between items-center bg-white">
             <div>
               <h4 className="font-semibold text-black text-sm">Incident Hotspots</h4>
               <p className="text-[11px] text-[#45474a]">Tactical zone matrix and cluster streaming</p>
             </div>
             <div className="flex gap-1.5">
-              <button 
-                type="button" 
-                onClick={() => setMapStyle(prev => prev === 'silver' ? 'satellite' : 'silver')}
-                className={`p-1.5 border border-[#c6c6ca] rounded transition-colors ${
-                  mapStyle === 'satellite' ? 'bg-black text-white' : 'bg-[#eceef0] hover:bg-[#e0e3e5] text-[#191c1e]'
-                }`}
-                title="Toggle Satellite View"
-              >
-                <Layers className="w-3.5 h-3.5" />
-              </button>
               <button 
                 type="button" 
                 onClick={handleRecenter}
@@ -489,17 +379,16 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
             </div>
           </div>
 
-          {/* Interactive Map Body Container with scrollbars */}
+          {/* Interactive Map Body Container */}
           <div className="flex-grow relative bg-[#eceef0] min-h-[300px] w-full h-full overflow-hidden">
             
-            {/* Scrollable Map Wrapper */}
-            <div className="absolute inset-0 overflow-auto w-full h-full">
-              {/* Map element with min-width and min-height to trigger scrollbars if container is smaller */}
-              <div 
-                ref={mapRef} 
-                className="min-w-[800px] min-h-[450px] w-full h-full"
-              />
-            </div>
+            <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
+
+            {mapError && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center p-4 text-center text-xs font-semibold text-[#45474a] bg-[#eceef0]">
+                {mapError}
+              </div>
+            )}
 
             {/* Map incident inspector detail popover (Fixed on top of map container) */}
             {selectedIncidentOnMap && (
@@ -547,13 +436,6 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
               </div>
             )}
 
-            {/* Hovered location indicator (Fixed on top of map container) */}
-            {hoveredMapLocation && (
-              <div className="absolute top-2 right-2 bg-white/90 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-[#c6c6ca] text-[11px] font-bold text-black uppercase tracking-wider z-[1000]">
-                Focus: {hoveredMapLocation} Sector
-              </div>
-            )}
-
             {/* Legend layout (Fixed on top of map container) */}
             <div className="absolute bottom-3 left-3 bg-white/95 backdrop-blur-md p-3 rounded-lg border border-[#c6c6ca] space-y-1.5 shadow-sm text-left z-[1000]">
               <div className="flex items-center gap-2">
@@ -568,71 +450,43 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
           </div>
         </div>
 
-        {/* Live incident stream (Col 9-12) */}
-        <div className="lg:col-span-4 bg-white border border-[#c6c6ca] rounded-xl flex flex-col justify-between overflow-hidden">
-          <div className="p-4 border-b border-[#c6c6ca]">
-            <h4 className="font-semibold text-black text-sm">Recent Activity</h4>
-            <p className="text-[11px] text-[#45474a]">Live safety incident stream</p>
-          </div>
 
-          {/* Activity items container */}
-          <div className="flex-grow overflow-y-auto max-h-[390px] divide-y divide-[#eceef0]">
-            {filteredIncidents.length === 0 ? (
-              <div className="p-8 text-center text-[#76777b]">
-                <Info className="w-6 h-6 mx-auto text-[#c6c6ca] mb-2" />
-                <p className="text-xs">No active incidents match current search or filters.</p>
-              </div>
-            ) : (
-              filteredIncidents.map(item => {
-                const isHigh = item.severity === 'HIGH';
-                return (
-                  <div 
-                    key={item.id}
-                    onClick={() => setSelectedIncidentOnMap(item)}
-                    className="p-4 text-left hover:bg-[#eceef0] transition-colors cursor-pointer group"
-                  >
-                    <div className="flex justify-between items-start gap-2">
-                      <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                        isHigh ? 'bg-[#bb0112]/15 text-[#bb0112]' : 'bg-[#eceef0] text-black'
-                      }`}>
-                        {item.severity}
-                      </span>
-                      <span className="text-[11px] text-[#76777b] font-mono whitespace-nowrap">
-                        {getRelativeTimeString(item.timestamp)}
-                      </span>
-                    </div>
-                    <h5 className="font-bold text-sm text-black mt-1.5 group-hover:text-[#bb0112] transition-colors">
-                      {item.title}
-                    </h5>
-                    <p className="text-xs text-[#45474a] mt-1 line-clamp-1">
-                      {item.commune} {item.quartier ? `• ${item.quartier}` : ''}
-                    </p>
-                    <div className="mt-2 text-[11px] font-semibold text-[#bb0112] flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity">
-                      <span>{item.status}</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* Action trigger footer page link */}
-          <button 
-            onClick={onNavigateToReport}
-            className="p-4 text-center font-bold text-xs text-black border-t border-[#c6c6ca] hover:bg-[#eceef0] transition-colors uppercase tracking-wider"
-          >
-            Submit New Incident Report
-          </button>
-        </div>
-      </div>
-
-      {/* Visualizers Grid: Category comparison and Trends */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        
-        {/* Incident Weekly trends SVG chart */}
+        {/* Right Column: Categories and Trends */}
+        <div className="lg:col-span-4 flex flex-col gap-4 min-h-0 overflow-y-auto pr-1">
+        {/* Categories Division progress bars */}
         <div className="bg-white border border-[#c6c6ca] rounded-xl p-5">
           <div className="flex justify-between items-center mb-6">
+            <h4 className="font-semibold text-black text-sm">Incident Categories</h4>
+            <span className="text-xs text-[#76777b] cursor-pointer hover:text-black">Share distribution</span>
+          </div>
+
+          <div className="space-y-4">
+            {categoryStats.map((cat, i) => {
+              return (
+                <div key={cat.label} className="space-y-1 text-left">
+                  <div className="flex justify-between text-xs font-bold text-black uppercase tracking-wider">
+                    <span>{cat.label}</span>
+                    <span>{cat.percent}%</span>
+                  </div>
+                  <div className="w-full bg-[#eceef0] rounded-full h-2 overflow-hidden flex">
+                    <div 
+                      style={{ width: `${cat.percent}%` }}
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        i === 0 ? 'bg-black' :
+                        i === 1 ? 'bg-[#bb0112]' :
+                        i === 2 ? 'bg-[#d95f00]' :
+                        'bg-[#76777b]'
+                      }`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {/* Incident Weekly trends SVG chart */}
+        <div className="bg-white border border-[#c6c6ca] rounded-xl p-4">
+          <div className="flex justify-between items-center mb-2">
             <h4 className="font-semibold text-black text-sm">Incident Trends</h4>
             <button 
               onClick={() => alert(`Plotted analytical values based on total available files: ${filteredIncidents.length}`)}
@@ -643,7 +497,7 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
           </div>
 
           {/* Styled SVG Chart Fallback */}
-          <div className="h-64 flex items-end justify-between px-2 pt-6 pb-2">
+          <div className="h-40 flex items-end justify-between px-2 pt-4 pb-2">
             {trendDaysData.map((d, index) => {
               // Calculate percent height representing numerical count
               const heightPercent = Math.max(8, Math.round((d.value / maxTrendValue) * 80));
@@ -676,36 +530,6 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
           </div>
         </div>
 
-        {/* Categories Division progress bars */}
-        <div className="bg-white border border-[#c6c6ca] rounded-xl p-5">
-          <div className="flex justify-between items-center mb-6">
-            <h4 className="font-semibold text-black text-sm">Incident Categories</h4>
-            <span className="text-xs text-[#76777b] cursor-pointer hover:text-black">Share distribution</span>
-          </div>
-
-          <div className="space-y-4">
-            {categoryStats.map((cat, i) => {
-              return (
-                <div key={cat.label} className="space-y-1 text-left">
-                  <div className="flex justify-between text-xs font-bold text-black uppercase tracking-wider">
-                    <span>{cat.label}</span>
-                    <span>{cat.percent}%</span>
-                  </div>
-                  <div className="w-full bg-[#eceef0] rounded-full h-2 overflow-hidden flex">
-                    <div 
-                      style={{ width: `${cat.percent}%` }}
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        i === 0 ? 'bg-black' :
-                        i === 1 ? 'bg-[#bb0112]' :
-                        i === 2 ? 'bg-[#d95f00]' :
-                        'bg-[#76777b]'
-                      }`}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
       </div>
     </div>

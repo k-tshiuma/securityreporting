@@ -23,6 +23,21 @@ import {
   Activity,
   Layers
 } from 'lucide-react';
+import { useMapbox } from '../lib/mapbox';
+
+// Approximate a circle (radius in metres) as a closed ring of [lon, lat] points
+function createCircle(lon: number, lat: number, radius: number, points: number = 64): [number, number][] {
+  const km = radius / 1000;
+  const distanceX = km / (111.320 * Math.cos(lat * Math.PI / 180));
+  const distanceY = km / 110.574;
+  const ring: [number, number][] = [];
+  for (let i = 0; i < points; i++) {
+    const theta = (i / points) * (2 * Math.PI);
+    ring.push([lon + distanceX * Math.cos(theta), lat + distanceY * Math.sin(theta)]);
+  }
+  ring.push(ring[0]);
+  return ring;
+}
 
 interface DroneManagementViewProps {
   drones: Drone[];
@@ -57,14 +72,10 @@ export default function DroneManagementView({
   const [gimbalYaw, setGimbalYaw] = useState<number>(0);
 
   // Map state
-  const mapRef = useRef<HTMLDivElement>(null);
-  const [mapInstance, setMapInstance] = useState<any>(null);
-  const [leafletLoaded, setLeafletLoaded] = useState(false);
-  const [mapStyle, setMapStyle] = useState<'silver' | 'satellite'>('silver');
-
-  const markersRef = useRef<any[]>([]);
-  const pathLinesRef = useRef<any[]>([]);
-  const nfzCirclesRef = useRef<any[]>([]);
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const { map, mapError } = useMapbox(mapContainer);
+  const siteMarkersRef = useRef<any[]>([]);
+  const droneMarkersRef = useRef<any[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // Constants for Restricted Zones (NFZs)
@@ -138,168 +149,108 @@ export default function DroneManagementView({
     setPlannedPathLength(Math.round(totalDist));
   }, [selectedIncidentId, selectedStationId, stations, incidents, RESTRICTED_ZONES]);
 
-  // Load Leaflet dynamically
+  // Draw restricted airspaces and prepare the route layer
   useEffect(() => {
-    const win = window as any;
-    if (win.L) {
-      setLeafletLoaded(true);
-      return;
-    }
+    if (!map) return;
+    const { mapboxgl } = window as any;
 
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-    document.head.appendChild(link);
-
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.onload = () => setLeafletLoaded(true);
-    document.head.appendChild(script);
-  }, []);
-
-  // Initialize Map
-  useEffect(() => {
-    if (!leafletLoaded || !mapRef.current || mapInstance) return;
-
-    const L = (window as any).L;
-    const map = L.map(mapRef.current, {
-      center: [-4.3245, 15.3012],
-      zoom: 12,
-      zoomControl: true,
-      attributionControl: false
+    map.addSource('nfz', {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: RESTRICTED_ZONES.map(zone => ({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [createCircle(zone.lon, zone.lat, zone.radius)] },
+          properties: { name: zone.name }
+        }))
+      }
     });
+    map.addLayer({ id: 'nfz-fill', type: 'fill', source: 'nfz', paint: { 'fill-color': '#dc2626', 'fill-opacity': 0.15 } });
+    map.addLayer({ id: 'nfz-outline', type: 'line', source: 'nfz', paint: { 'line-color': '#dc2626', 'line-width': 1.5, 'line-dasharray': [2, 4] } });
 
-    const tileLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-      maxZoom: 20
-    }).addTo(map);
-
-    setMapInstance({ map, tileLayer });
-  }, [leafletLoaded, mapInstance]);
-
-  // Map Tile Toggle
-  useEffect(() => {
-    if (!mapInstance) return;
-    const { tileLayer } = mapInstance;
-    const url = mapStyle === 'satellite'
-      ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
-      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}';
-    tileLayer.setUrl(url);
-  }, [mapInstance, mapStyle]);
-
-  // Render Markers and Paths
-  useEffect(() => {
-    if (!mapInstance) return;
-    const L = (window as any).L;
-    const { map } = mapInstance;
-
-    // Clear existing
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
-    pathLinesRef.current.forEach(p => p.remove());
-    pathLinesRef.current = [];
-    nfzCirclesRef.current.forEach(c => c.remove());
-    nfzCirclesRef.current = [];
-
-    // 1. Draw NFZs
-    RESTRICTED_ZONES.forEach(zone => {
-      const circle = L.circle([zone.lat, zone.lon], {
-        radius: zone.radius,
-        color: '#dc2626',
-        fillColor: '#ef4444',
-        fillOpacity: 0.15,
-        weight: 1.5,
-        dashArray: '3, 6'
-      }).addTo(map);
-      
-      // Simple tooltip
-      circle.bindTooltip(`RESTRICTED AIRSPACE: ${zone.name}`, { sticky: true });
-      nfzCirclesRef.current.push(circle);
+    const tooltip = new mapboxgl.Popup({ closeButton: false, closeOnClick: false });
+    map.on('mousemove', 'nfz-fill', (e: any) => {
+      tooltip.setLngLat(e.lngLat).setText(`RESTRICTED AIRSPACE: ${e.features[0].properties.name}`).addTo(map);
     });
+    map.on('mouseleave', 'nfz-fill', () => tooltip.remove());
 
-    // 2. Draw Stations
+    map.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({
+      id: 'routes-line',
+      type: 'line',
+      source: 'routes',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#3b82f6', 'line-width': 3, 'line-opacity': 0.8, 'line-dasharray': [2, 3] }
+    });
+  }, [map, RESTRICTED_ZONES]);
+
+  // Sync station and incident markers (separate from drones so open popups survive telemetry polls)
+  useEffect(() => {
+    if (!map) return;
+    const { mapboxgl } = window as any;
+
+    siteMarkersRef.current.forEach(marker => marker.remove());
+    siteMarkersRef.current = [];
+
     stations.forEach(station => {
-      const html = `
-        <div class="relative -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
-          <div class="w-7 h-7 rounded-full bg-blue-600 border-2 border-white shadow-lg flex items-center justify-center text-white">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-            </svg>
-          </div>
-          <div class="bg-black/85 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow mt-1 whitespace-nowrap">
-            ${station.id}
-          </div>
-        </div>
-      `;
-      const icon = L.divIcon({ html, className: '', iconSize: [0, 0] });
-      const marker = L.marker([station.latitude, station.longitude], { icon }).addTo(map);
-      markersRef.current.push(marker);
+      // Mapbox centres the element on the coordinates, so it needs no translate of its own
+      const el = document.createElement('div');
+      el.innerHTML = `<div class="relative"><div class="w-7 h-7 rounded-full bg-blue-600 border-2 border-white shadow-lg flex items-center justify-center text-white"><svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg></div><div class="bg-black/85 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap absolute top-full mt-1 left-1/2 -translate-x-1/2">${station.id}</div></div>`;
+      siteMarkersRef.current.push(
+        new mapboxgl.Marker({ element: el }).setLngLat([station.longitude, station.latitude]).addTo(map)
+      );
     });
 
-    // 3. Draw Incidents
     incidents.forEach(inc => {
-      const isHigh = inc.severity === 'HIGH';
-      const isAwaiting = inc.status === 'Awaiting Dispatch';
-      const color = isHigh ? '#bb0112' : '#d95f00';
-      const html = `
-        <div class="relative -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
-          <span class="absolute inline-flex h-8 w-8 -left-4 -top-4 rounded-full opacity-35 animate-ping" style="background-color: ${color}"></span>
-          <div class="w-4 h-4 rounded-full border-2 border-white shadow-md flex items-center justify-center" style="background-color: ${color}">
-            <span class="w-1.5 h-1.5 bg-white rounded-full"></span>
-          </div>
-        </div>
-      `;
-      const icon = L.divIcon({ html, className: '', iconSize: [0, 0] });
-      const marker = L.marker([inc.latitude, inc.longitude], { icon }).addTo(map);
-      marker.bindTooltip(`[${inc.id}] ${inc.title} - ${inc.status}`, { direction: 'top' });
-      markersRef.current.push(marker);
+      const color = inc.severity === 'HIGH' ? '#bb0112' : '#d95f00';
+      const el = document.createElement('div');
+      el.innerHTML = `<div class="relative cursor-pointer"><span class="absolute -inset-2 rounded-full opacity-35 animate-ping" style="background-color: ${color}"></span><div class="relative w-4 h-4 rounded-full border-2 border-white shadow-md flex items-center justify-center" style="background-color: ${color}"><span class="w-1.5 h-1.5 bg-white rounded-full"></span></div></div>`;
+      siteMarkersRef.current.push(
+        new mapboxgl.Marker({ element: el })
+          .setLngLat([inc.longitude, inc.latitude])
+          .setPopup(new mapboxgl.Popup({ offset: 25 }).setText(`[${inc.id}] ${inc.title} - ${inc.status}`))
+          .addTo(map)
+      );
     });
+  }, [map, stations, incidents]);
 
-    // 4. Draw Active Mission Routes and Drone Positions
-    missions.forEach(mission => {
-      if (mission.status === 'DOCKED' || mission.status === 'CANCELLED') return;
-      const pts = mission.routeWaypoints.map(wp => [wp.lat, wp.lon]);
-
-      // Route Polyline
-      const line = L.polyline(pts, {
-        color: '#3b82f6',
-        weight: 3,
-        dashArray: '5, 8',
-        opacity: 0.8
-      }).addTo(map);
-      pathLinesRef.current.push(line);
+  // Sync active mission routes
+  useEffect(() => {
+    if (!map) return;
+    map.getSource('routes').setData({
+      type: 'FeatureCollection',
+      features: missions
+        .filter(mission => mission.status !== 'DOCKED' && mission.status !== 'CANCELLED')
+        .map(mission => ({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: mission.routeWaypoints.map(wp => [wp.lon, wp.lat]) },
+          properties: {}
+        }))
     });
+  }, [map, missions]);
 
-    // Drones Telemetry Markers
+  // Sync drone positions with each telemetry poll
+  useEffect(() => {
+    if (!map) return;
+    const { mapboxgl } = window as any;
+
+    droneMarkersRef.current.forEach(marker => marker.remove());
+    droneMarkersRef.current = [];
+
     drones.forEach(drone => {
       if (drone.status === 'OFFLINE') return;
       const isFocused = drone.id === focusedDroneId;
-      const isIdle = drone.status === 'IDLE';
-      const statusColor = isIdle ? 'bg-green-500' : 'bg-blue-500';
-      const pulseRing = isIdle ? '' : 'absolute inline-flex h-10 w-10 -left-5 -top-5 rounded-full opacity-25 bg-blue-500 animate-ping';
+      const statusColor = drone.status === 'IDLE' ? 'bg-green-500' : 'bg-blue-500';
+      const pulseRing = drone.status === 'IDLE' ? '' : 'absolute -inset-1 rounded-full opacity-25 bg-blue-500 animate-ping';
       const focusedRing = isFocused ? 'ring-4 ring-black scale-125' : '';
-
-      const html = `
-        <div class="relative -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
-          <span class="${pulseRing}"></span>
-          <div class="w-8 h-8 rounded-full border-2 border-white shadow-xl flex items-center justify-center bg-slate-900 text-white ${focusedRing}">
-            <svg class="w-5.5 h-5.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-            </svg>
-          </div>
-          <div class="flex items-center gap-1 bg-black/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow mt-1 whitespace-nowrap">
-            <span class="w-1.5 h-1.5 rounded-full ${statusColor}"></span>
-            ${drone.id} (${drone.battery}%)
-          </div>
-        </div>
-      `;
-      const icon = L.divIcon({ html, className: '', iconSize: [0, 0] });
-      const marker = L.marker([drone.latitude, drone.longitude], { icon }).addTo(map);
-      marker.on('click', () => setFocusedDroneId(drone.id));
-      markersRef.current.push(marker);
+      const el = document.createElement('div');
+      el.innerHTML = `<div class="relative"><span class="${pulseRing}"></span><div class="relative w-8 h-8 rounded-full border-2 border-white shadow-xl flex items-center justify-center bg-slate-900 text-white ${focusedRing}"><svg class="w-5.5 h-5.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg></div><div class="flex items-center gap-1 bg-black/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow whitespace-nowrap absolute top-full mt-1 left-1/2 -translate-x-1/2"><span class="w-1.5 h-1.5 rounded-full ${statusColor}"></span> ${drone.id} (${drone.battery}%)</div></div>`;
+      el.addEventListener('click', () => setFocusedDroneId(drone.id));
+      droneMarkersRef.current.push(
+        new mapboxgl.Marker({ element: el }).setLngLat([drone.longitude, drone.latitude]).addTo(map)
+      );
     });
-
-  }, [mapInstance, drones, stations, incidents, missions, focusedDroneId, RESTRICTED_ZONES]);
+  }, [map, drones, focusedDroneId]);
 
   // Telemetry Canvas HUD Simulator
   useEffect(() => {
@@ -468,166 +419,58 @@ export default function DroneManagementView({
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto w-full text-left">
+    <div className="w-full text-left lg:h-full flex flex-col">
       
-      {/* Dashboard Section Title */}
-      <div>
-        <h2 className="text-3xl font-bold text-black tracking-tight flex items-center gap-2">
-          <Radar className="w-8 h-8 text-[#bb0112]" />
-          Tactical Drone Dispatch Console
-        </h2>
-        <p className="text-sm md:text-base text-[#45474a] mt-1">
-          BVLOS autonomous flight route planning, geofenced airspace bypass, and real-time payload camera surveillance.
-        </p>
-      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch text-left lg:h-full lg:min-h-0">
         
-        {/* COL 1: Tactical Map + Live Video Stream HUD (Col 8) */}
-        <div className="lg:col-span-8 space-y-6 flex flex-col justify-between">
+        {/* COL 1: Map & Live Video Hub (Col 1-8) */}
+        <div className="flex flex-col gap-4 min-h-0">
           
-          {/* Tactical Airspace Map */}
-          <div className="bg-white border border-[#c6c6ca] rounded-xl flex flex-col overflow-hidden min-h-[420px] relative">
+          {/* Interactive Map */}
+          <div className="bg-white border border-[#c6c6ca] rounded-xl flex flex-col overflow-hidden flex-1 min-h-[400px] relative">
             <div className="p-4 border-b border-[#c6c6ca] flex justify-between items-center bg-white">
               <div>
                 <h4 className="font-semibold text-black text-sm">Interactive Drone Tracker Map</h4>
                 <p className="text-[11px] text-[#45474a]">Restricted airspaces (NFZ) and active mission telemetry</p>
               </div>
-              <div className="flex gap-1.5">
-                <button 
-                  type="button" 
-                  onClick={() => setMapStyle(prev => prev === 'silver' ? 'satellite' : 'silver')}
-                  className={`p-1.5 border border-[#c6c6ca] rounded transition-colors ${
-                    mapStyle === 'satellite' ? 'bg-black text-white' : 'bg-[#eceef0] hover:bg-[#e0e3e5] text-[#191c1e]'
-                  }`}
-                  title="Toggle Satellite View"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
-
             <div className="flex-grow relative bg-[#eceef0] min-h-[340px] w-full h-full overflow-hidden">
-              <div className="absolute inset-0 overflow-auto w-full h-full">
-                <div ref={mapRef} className="min-w-[800px] min-h-[400px] w-full h-full" />
-              </div>
+              <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
+
+              {mapError && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center p-4 text-center text-xs font-semibold text-[#45474a] bg-[#eceef0]">
+                  {mapError}
+                </div>
+              )}
 
               {/* Airspace Legend */}
-              <div className="absolute bottom-3 left-3 bg-white/95 backdrop-blur-md p-3 rounded-lg border border-[#c6c6ca] space-y-1.5 shadow-sm text-left z-[1000]">
+              <div className="absolute top-4 left-4 bg-white/50 backdrop-blur-md p-2 rounded-lg border border-[#c6c6ca] space-y-1 shadow-sm text-left z-[1000]">
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full border border-red-600 bg-red-400/20" />
-                  <span className="text-[10px] font-bold text-black uppercase tracking-wider">Restricted Airspace (NFZ)</span>
+                  <span className="w-2 h-2 rounded-full border border-red-600 bg-red-400/20" />
+                  <span className="text-[8px] font-bold text-black uppercase tracking-wider">Restricted Airspace (NFZ)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                  <span className="text-[10px] font-bold text-black uppercase tracking-wider">Police Launchpad Hub</span>
+                  <span className="w-2 h-2 rounded-full bg-blue-600" />
+                  <span className="text-[8px] font-bold text-black uppercase tracking-wider">Police Launchpad Hub</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-900 border border-blue-400" />
-                  <span className="text-[10px] font-bold text-black uppercase tracking-wider">Active Drone Unit</span>
+                  <span className="w-2 h-2 rounded-full bg-slate-900 border border-blue-400" />
+                  <span className="text-[8px] font-bold text-black uppercase tracking-wider">Active Drone Unit</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Live Video HUD Simulator */}
-          <div className="bg-slate-950 border-2 border-slate-900 text-white rounded-xl overflow-hidden p-4 space-y-4">
-            <div className="flex justify-between items-center pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Video className="w-5 h-5 text-blue-400" />
-                <div>
-                  <h4 className="font-semibold text-xs uppercase tracking-wider">Live Video Relay Feed</h4>
-                  <p className="text-[10px] text-slate-400">Stream Source: {activeDrone?.name || 'STANDBY'}</p>
-                </div>
-              </div>
-              
-              {/* Relay Feed buttons */}
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setVideoMode('normal')}
-                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
-                    videoMode === 'normal' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  RGB Normal
-                </button>
-                <button
-                  onClick={() => setVideoMode('thermal')}
-                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
-                    videoMode === 'thermal' ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Thermal FLIR
-                </button>
-                <button
-                  onClick={() => setVideoMode('night')}
-                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
-                    videoMode === 'night' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Night Vision
-                </button>
-              </div>
-            </div>
-
-            {/* Video Canvas Container */}
-            <div className="relative aspect-video max-w-xl mx-auto border border-slate-800 rounded bg-slate-900 overflow-hidden shadow-2xl">
-              <canvas 
-                ref={canvasRef} 
-                width={640} 
-                height={360} 
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            {/* Gimbal Controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-900/50 p-3 rounded">
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex justify-between">
-                  <span>Gimbal Camera Tilt (Pitch)</span>
-                  <span>{gimbalPitch}°</span>
-                </label>
-                <input 
-                  type="range" 
-                  min={-90} 
-                  max={0} 
-                  value={gimbalPitch} 
-                  onChange={(e) => setGimbalPitch(parseInt(e.target.value))}
-                  className="w-full accent-blue-500 cursor-pointer"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex justify-between">
-                  <span>Gimbal Camera Pan (Yaw)</span>
-                  <span>{gimbalYaw}°</span>
-                </label>
-                <input 
-                  type="range" 
-                  min={-180} 
-                  max={180} 
-                  value={gimbalYaw} 
-                  onChange={(e) => setGimbalYaw(parseInt(e.target.value))}
-                  className="w-full accent-blue-500 cursor-pointer"
-                />
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-
-        {/* COL 2: Flight Dispatcher Form & Active Telemetry Lists (Col 4) */}
-        <div className="lg:col-span-4 space-y-6 flex flex-col justify-between">
-          
           {/* Mission Dispatch Dispatcher Form */}
-          <div className="bg-white border border-[#c6c6ca] rounded-xl p-5 space-y-5">
+          <div className="bg-white border border-[#c6c6ca] rounded-xl p-3 space-y-3 shrink-0">
             <div>
               <h4 className="font-bold text-black text-sm uppercase tracking-wider">Mission Planner Dispatch</h4>
               <p className="text-[11px] text-[#76777b] mt-0.5">Select a triage case and assign the nearest launchpad drone.</p>
             </div>
 
-            <form onSubmit={handleLaunch} className="space-y-4 text-xs">
+            <form onSubmit={handleLaunch} className="space-y-3 text-xs">
               
               {/* Select Incident */}
               <div className="space-y-1.5">
@@ -709,7 +552,7 @@ export default function DroneManagementView({
               <button
                 type="submit"
                 disabled={!selectedIncidentId || !selectedDroneId || !selectedStationId}
-                className="w-full flex items-center justify-center gap-2 bg-[#bb0112] hover:bg-[#93000b] disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold py-2.5 px-4 rounded-lg tracking-widest uppercase shadow transition-all duration-150 active:scale-95 text-xs"
+                className="w-full flex items-center justify-center gap-2 bg-[#bb0112] hover:bg-[#93000b] disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold py-2 px-4 rounded-lg tracking-widest uppercase shadow transition-all duration-150 active:scale-95 text-xs"
               >
                 <Play className="w-4 h-4 fill-current" />
                 Arm & Launch Mission
@@ -718,8 +561,100 @@ export default function DroneManagementView({
             </form>
           </div>
 
+        </div>
+
+        {/* COL 2: Flight Dispatcher Form & Active Telemetry Lists (Col 4) */}
+        <div className="flex flex-col gap-4 min-h-0">
+          
+          {/* Live Video HUD Simulator */}
+          <div className="bg-slate-950 border-2 border-slate-900 text-white rounded-xl overflow-hidden p-4 space-y-4 shrink-0">
+            <div className="flex justify-between items-center pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Video className="w-5 h-5 text-blue-400" />
+                <div>
+                  <h4 className="font-semibold text-xs uppercase tracking-wider">Live Video Relay Feed</h4>
+                  <p className="text-[10px] text-slate-400">Stream Source: {activeDrone?.name || 'STANDBY'}</p>
+                </div>
+              </div>
+              
+              {/* Relay Feed buttons */}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setVideoMode('normal')}
+                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
+                    videoMode === 'normal' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  RGB Normal
+                </button>
+                <button
+                  onClick={() => setVideoMode('thermal')}
+                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
+                    videoMode === 'thermal' ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Thermal FLIR
+                </button>
+                <button
+                  onClick={() => setVideoMode('night')}
+                  className={`text-[10px] px-2 py-1 rounded font-bold uppercase transition-colors ${
+                    videoMode === 'night' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Night Vision
+                </button>
+              </div>
+            </div>
+
+            {/* Video Canvas Container */}
+            <div className="relative mx-auto border border-slate-800 rounded bg-slate-900 overflow-auto shadow-2xl h-[360px]">
+              <div className="min-w-[640px] flex justify-center">
+                <canvas 
+                  ref={canvasRef} 
+                  width={640} 
+                  height={360} 
+                  className="block"
+                />
+              </div>
+            </div>
+
+            {/* Gimbal Controls */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-900/50 p-3 rounded">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex justify-between">
+                  <span>Gimbal Camera Tilt (Pitch)</span>
+                  <span>{gimbalPitch}°</span>
+                </label>
+                <input 
+                  type="range" 
+                  min={-90} 
+                  max={0} 
+                  value={gimbalPitch} 
+                  onChange={(e) => setGimbalPitch(parseInt(e.target.value))}
+                  className="w-full accent-blue-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex justify-between">
+                  <span>Gimbal Camera Pan (Yaw)</span>
+                  <span>{gimbalYaw}°</span>
+                </label>
+                <input 
+                  type="range" 
+                  min={-180} 
+                  max={180} 
+                  value={gimbalYaw} 
+                  onChange={(e) => setGimbalYaw(parseInt(e.target.value))}
+                  className="w-full accent-blue-500 cursor-pointer"
+                />
+              </div>
+            </div>
+
+          </div>
+
           {/* Real-time Telemetry Monitor Panel */}
-          <div className="bg-slate-900 border border-slate-950 text-white rounded-xl p-5 space-y-4 flex-grow flex flex-col justify-between">
+          <div className="bg-slate-900 border border-slate-950 text-white rounded-xl p-5 space-y-4 flex-grow flex flex-col min-h-[280px] overflow-y-auto">
             <div className="flex justify-between items-center pb-2 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Signal className="w-4.5 h-4.5 text-blue-400" />

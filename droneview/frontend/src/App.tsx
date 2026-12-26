@@ -7,16 +7,7 @@ import { useState, useEffect } from 'react';
 import { Incident, ActiveView, Drone, Station, Mission } from './types';
 import LoginView from './components/LoginView';
 import DroneManagementView from './components/DroneManagementView';
-import { 
-  Shield, 
-  Menu, 
-  LogOut, 
-  User as UserIcon, 
-  Bell, 
-  HelpCircle, 
-  Radar,
-  AlertOctagon
-} from 'lucide-react';
+import { Menu, LogOut, Shield, Radar, HelpCircle, AlertOctagon } from 'lucide-react';
 
 export default function App() {
   // Authentication control state
@@ -238,7 +229,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex text-[#191c1e] font-sans bg-[#f7f9fb]">
+    <div className="h-screen w-screen overflow-hidden flex text-[#191c1e] font-sans bg-[#f7f9fb]">
       
       {/* Toast Notification alert */}
       {toast && (
@@ -309,53 +300,35 @@ export default function App() {
       </aside>
 
       {/* Main content body canvas */}
-      <div className="flex-1 min-w-0 flex flex-col justify-between">
+      <div className="flex-1 min-w-0 flex flex-col h-full min-h-0">
         
         {/* Sticky top portal status header bar */}
-        <header className="bg-white h-16 px-4 md:px-6 sticky top-0 border-b border-[#c6c6ca] z-40 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            {/* Mobile menu trigger */}
-            <button
+        <header className="bg-white px-4 md:px-6 sticky top-0 z-40 flex items-center justify-center py-4 shadow-sm relative">
+          {activeView === 'support' ? (
+            <div className="text-center">
+              <h2 className="text-2xl font-bold text-black tracking-tight flex items-center justify-center gap-2">
+                Information Desk
+              </h2>
+            </div>
+          ) : (
+            <div className="text-center flex flex-col items-center">
+              <h2 className="text-2xl font-bold text-black tracking-tight flex items-center justify-center gap-2">
+                <Radar className="w-6 h-6 text-[#bb0112]" />
+                Tactical Drone Dispatch Console
+              </h2>
+              <p className="text-[11px] text-[#45474a] mt-0.5">
+                BVLOS autonomous flight route planning, geofenced airspace bypass, and real-time payload camera surveillance.
+              </p>
+            </div>
+          )}
+          <div className="absolute right-4 top-4 flex items-center gap-3">
+             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               className="lg:hidden p-1.5 hover:bg-[#eceef0] rounded-lg transition-colors text-black"
               title="Navigation Menu"
             >
               <Menu className="w-5.5 h-5.5" />
             </button>
-            <h2 className="text-base font-bold text-black uppercase tracking-wider hidden lg:block">
-              {activeView === 'support' ? 'Information Desk' : 'Drone Response Hub'}
-            </h2>
-            <h1 className="text-xl font-black text-black tracking-tight lg:hidden flex items-center gap-1">
-              <Shield className="w-5 h-5 text-[#bb0112]" />
-              DroneView
-            </h1>
-          </div>
-
-          {/* Center notification desk indicators */}
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-1.5 text-xs text-[#76777b]">
-              <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-              <span className="hidden sm:block font-mono font-semibold uppercase tracking-wider">Secure Stream</span>
-            </div>
-
-            <button 
-              type="button" 
-              onClick={() => alert('No new notifications. Dispatch feeds are stable.')}
-              className="p-1 text-[#76777b] hover:text-black hover:bg-[#eceef0] rounded-full transition-colors relative"
-            >
-              <Bell className="w-4.5 h-4.5" />
-              <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-[#bb0112] rounded-full" />
-            </button>
-
-            {/* Profile widget */}
-            <div className="flex items-center gap-2 pl-3 border-l border-[#c6c6ca]">
-              <div className="p-1 bg-[#eceef0] rounded-full text-black">
-                <UserIcon className="w-4.5 h-4.5" />
-              </div>
-              <span className="text-xs font-bold text-black hidden sm:block">
-                {sessionUser.name}
-              </span>
-            </div>
           </div>
         </header>
 
@@ -400,7 +373,7 @@ export default function App() {
         )}
 
         {/* Dynamic page client container view flow */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8">
+        <main className="flex-1 p-4 md:p-6 lg:p-8 min-h-0 overflow-y-auto">
           {renderActiveViewContent()}
         </main>
 

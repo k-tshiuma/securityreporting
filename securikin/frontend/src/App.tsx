@@ -365,7 +365,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex text-[#191c1e] font-sans bg-[#f7f9fb]">
+    <div className="h-screen w-screen overflow-hidden flex text-[#191c1e] font-sans bg-[#f7f9fb]">
       
       {/* Toast Notification alert */}
       {toast && (
@@ -486,7 +486,7 @@ export default function App() {
       </aside>
 
       {/* Main content body canvas */}
-      <div className="flex-1 min-w-0 flex flex-col justify-between">
+      <div className="flex-1 min-w-0 flex flex-col h-full min-h-0">
         
         {/* Sticky top portal status header bar */}
         <header className="bg-white h-16 px-4 md:px-6 sticky top-0 border-b border-[#c6c6ca] z-40 flex items-center justify-between">
@@ -499,13 +499,20 @@ export default function App() {
             >
               <Menu className="w-5.5 h-5.5" />
             </button>
-            <h2 className="text-base font-bold text-black uppercase tracking-wider hidden lg:block">
-              {activeView === 'dashboard' ? 'Safety Dashboard' : 
-               activeView === 'incident-reporting' ? 'Reporter Intake' : 
-               activeView === 'user-management' ? 'Personnel Registry' : 
-               activeView === 'settings' ? 'Console Setup' : 
-               activeView === 'drone-management' ? 'Drone Response Hub' : 'Information Desk'}
-            </h2>
+            <div className="hidden lg:flex flex-col">
+              <h2 className="text-base font-bold text-black uppercase tracking-wider leading-none">
+                {activeView === 'dashboard' ? 'Safety Analytics Dashboard' : 
+                 activeView === 'incident-reporting' ? 'Reporter Intake' : 
+                 activeView === 'user-management' ? 'Personnel Registry' : 
+                 activeView === 'settings' ? 'Console Setup' : 
+                 activeView === 'drone-management' ? 'Drone Response Hub' : 'Information Desk'}
+              </h2>
+              {activeView === 'dashboard' && (
+                <span className="text-[10px] text-[#45474a] font-semibold mt-0.5 leading-none">
+                  Real-time situational awareness and trend analysis.
+                </span>
+              )}
+            </div>
             <h1 className="text-xl font-black text-black tracking-tight lg:hidden flex items-center gap-1">
               <Shield className="w-5 h-5 text-[#bb0112]" />
               SecuriKin
@@ -608,12 +615,12 @@ export default function App() {
         )}
 
         {/* Dynamic page client container view flow */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8">
+        <main className="flex-1 p-4 md:p-6 lg:p-8 min-h-0 overflow-y-auto">
           {renderActiveViewContent()}
         </main>
 
         {/* Main persistent footer */}
-        <footer className="w-full py-6 px-6 bg-[#f2f4f6] border-t border-[#c6c6ca] flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-[#76777b]">
+        <footer className="w-full py-2 px-6 bg-[#f2f4f6] border-t border-[#c6c6ca] flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-[#76777b] shrink-0">
           <div className="flex flex-col items-center md:items-start gap-1">
             <span className="font-bold uppercase tracking-wider text-black">SecuriKin</span>
             <p>© 2026 SecuriKin Public Safety Console. All rights reserved.</p>
