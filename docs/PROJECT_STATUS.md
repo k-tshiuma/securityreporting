@@ -9,6 +9,8 @@ Last updated: 2026-12-27 (branch `mapbox`)
 - Drone simulation: battery drops 1% every 30 s (about 18 km out and back, was about 840 m out). An incident becomes
   `On-Site Assistance` when a drone arrives and `Resolved` when it docks; if no drone arrived it returns to
   `Awaiting Dispatch`.
+- securikin dashboard: Incident Trends counts real reports by day of the week and follows the filters.
+  The default filter really limits the dashboard to the last 7 days; "All time" shows older incidents.
 - Full-height layouts: the main area scrolls when a view is taller than the screen.
 
 ## Setup needed
@@ -28,8 +30,8 @@ Without it the apps still work, and the map area shows "Map unavailable".
 ## Known issues
 - droneview loads incidents only on page load and after a launch, so new reports and status changes need a refresh.
   Accepted as is (2026-12-27).
-- securikin dashboard: the "Incident Trends" bars do not show (percentage heights inside an auto-height column).
-  Their values are also simulated, not taken from real incident dates.
+- securikin dashboard: the response time, resolution rate, +12% / +2.4% changes, and the category percentages shown when no
+  incident matches are made-up values, not calculated from incidents. Left as is for now (2026-12-27).
 - Markers at the same coordinates hide each other: idle drones at one station, and incidents in one commune
   when the reporter did not move the pin. Accepted as is (2026-12-27).
 - Backend `node_modules/` are tracked in git.
