@@ -1,0 +1,23 @@
+# Dependencies and build output (all apps)
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Claude Code local files
+CLAUDE.local.md
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# NOTE: backend .env files and backend node_modules/ are already tracked; this file does not
+# untrack them. See docs/PROJECT_STATUS.md "Known issues".
