@@ -28,7 +28,7 @@ interface DashboardViewProps {
 }
 
 export default function DashboardView({ incidents, onNavigateToReport }: DashboardViewProps) {
-  const [timeFilter, setTimeFilter] = useState<'all' | 'last-24h' | 'last-30d'>('all');
+  const [timeFilter, setTimeFilter] = useState<'last-7d' | 'last-24h' | 'last-30d' | 'all'>('last-7d');
   const [communeFilter, setCommuneFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIncidentOnMap, setSelectedIncidentOnMap] = useState<Incident | null>(null);
@@ -62,6 +62,9 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
       if (timeFilter === 'last-24h') {
         const diffMs = Date.now() - new Date(item.timestamp).getTime();
         if (diffMs > 24 * 60 * 60 * 1000) return false;
+      } else if (timeFilter === 'last-7d') {
+        const diffMs = Date.now() - new Date(item.timestamp).getTime();
+        if (diffMs > 7 * 24 * 60 * 60 * 1000) return false;
       } else if (timeFilter === 'last-30d') {
         const diffMs = Date.now() - new Date(item.timestamp).getTime();
         if (diffMs > 30 * 24 * 60 * 60 * 1000) return false;
@@ -154,23 +157,18 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
       .sort((a, b) => b.percent - a.percent);
   }, [filteredIncidents]);
 
-  // Trend data by day: Mon through Sun
+  // Number of filtered incidents reported on each day of the week, Mon through Sun
   const trendDaysData = useMemo(() => {
-    // Generate responsive trend values that reflect filtered counts
-    const multiplier = Math.max(1, filteredIncidents.length * 1.5);
-    return [
-      { day: 'Mon', value: Math.round(5 * multiplier), level: 'normal' },
-      { day: 'Tue', value: Math.round(7 * multiplier), level: 'normal' },
-      { day: 'Wed', value: Math.round(15 * multiplier), level: 'peak-primary' },
-      { day: 'Thu', value: Math.round(6 * multiplier), level: 'normal' },
-      { day: 'Fri', value: Math.round(18 * multiplier), level: 'peak-secondary' },
-      { day: 'Sat', value: Math.round(11 * multiplier), level: 'normal' },
-      { day: 'Sun', value: Math.round(4 * multiplier), level: 'normal' }
-    ];
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => ({ day, value: 0 }));
+    filteredIncidents.forEach(item => {
+      const weekday = new Date(item.timestamp).getDay(); // 0 = Sunday
+      if (!Number.isNaN(weekday)) days[(weekday + 6) % 7].value++;
+    });
+    return days;
   }, [filteredIncidents]);
 
   const maxTrendValue = useMemo(() => {
-    return Math.max(...trendDaysData.map(d => d.value), 20);
+    return Math.max(...trendDaysData.map(d => d.value));
   }, [trendDaysData]);
 
   // Sync Markers with incidents
@@ -243,9 +241,10 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
             onChange={(e) => setTimeFilter(e.target.value as any)}
             className="bg-white border border-[#c6c6ca] text-xs font-semibold text-[#191c1e] rounded-lg px-3 py-2 cursor-pointer focus:ring-1 focus:ring-black focus:border-black outline-none transition-colors"
           >
-            <option value="all">Last 7 Days</option>
+            <option value="last-7d">Last 7 Days</option>
             <option value="last-24h">Last 24 Hours</option>
             <option value="last-30d">Last 30 Days</option>
+            <option value="all">All time</option>
           </select>
 
           {/* Commune scope selector */}
@@ -487,7 +486,10 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
         {/* Incident Weekly trends SVG chart */}
         <div className="bg-white border border-[#c6c6ca] rounded-xl p-4">
           <div className="flex justify-between items-center mb-2">
-            <h4 className="font-semibold text-black text-sm">Incident Trends</h4>
+            <div>
+              <h4 className="font-semibold text-black text-sm">Incident Trends</h4>
+              <p className="text-[11px] text-[#45474a]">Reports by day of the week</p>
+            </div>
             <button 
               onClick={() => alert(`Plotted analytical values based on total available files: ${filteredIncidents.length}`)}
               className="text-[#76777b] hover:text-black text-xs"
@@ -497,27 +499,23 @@ export default function DashboardView({ incidents, onNavigateToReport }: Dashboa
           </div>
 
           {/* Styled SVG Chart Fallback */}
-          <div className="h-40 flex items-end justify-between px-2 pt-4 pb-2">
-            {trendDaysData.map((d, index) => {
-              // Calculate percent height representing numerical count
-              const heightPercent = Math.max(8, Math.round((d.value / maxTrendValue) * 80));
-              const isPeakSec = d.level === 'peak-secondary';
-              const isPeakPri = d.level === 'peak-primary';
+          <div className="h-40 flex items-stretch justify-between px-2 pt-6 pb-2">
+            {trendDaysData.map(d => {
+              const heightPercent = maxTrendValue ? (d.value / maxTrendValue) * 100 : 0;
+              const isPeak = d.value > 0 && d.value === maxTrendValue;
 
               return (
                 <div key={d.day} className="flex-1 flex flex-col items-center group">
-                  <div className="w-full px-2 lg:px-4 flex-grow flex items-end relative">
+                  <div className="w-full px-1 xl:px-2 flex-grow min-h-0 flex items-end relative">
                     {/* Tooltip on hover */}
                     <div className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 bg-black text-white text-[10px] rounded px-1.5 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-10 font-bold">
-                      {d.value} incidents
+                      {d.value} {d.value === 1 ? 'incident' : 'incidents'}
                     </div>
                     {/* Dynamic Bar item */}
                     <div 
                       style={{ height: `${heightPercent}%` }}
                       className={`w-full rounded-t transition-all duration-500 ease-out ${
-                        isPeakSec ? 'bg-[#bb0112] hover:bg-[#93000b]' : 
-                        isPeakPri ? 'bg-black hover:bg-neutral-800' :
-                        'bg-[#c6c6ca] hover:bg-[#76777b]'
+                        isPeak ? 'bg-[#bb0112] hover:bg-[#93000b]' : 'bg-[#c6c6ca] hover:bg-[#76777b]'
                       }`}
                     />
                   </div>
