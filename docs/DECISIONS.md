@@ -9,3 +9,10 @@
 - **Consequences:** the file is duplicated in three apps and must be changed in all of them. Without a token the
   map area shows a message instead of a map.
 - **Security:** marker labels built from incident reports are set with `textContent`, because the public can submit them.
+
+## 2026-12-27: Incident status tracks whether a drone arrived
+- **Context:** docking always marked the incident `Resolved`, even when the drone had turned back early.
+- **Decision:** use the existing `On-Site Assistance` status as the record of arrival. Only that status resolves on docking.
+- **Alternatives:** a `reached` column on `missions`, which would change the schema shared by all three apps.
+- **Consequences:** a recalled or low-battery drone puts the incident back in the dispatch list, unless another drone is
+  still flying to it.

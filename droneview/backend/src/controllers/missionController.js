@@ -194,8 +194,14 @@ export const triggerRTL = async (req, res) => {
   }
 };
 
+// Battery drops 1% every 30s of flight. At 12 m/s that allows a round trip of about 18 km each way,
+// enough to reach every commune from any station.
+const TICKS_PER_BATTERY_PERCENT = 30;
+let tickCount = 0;
+
 // Real-time Flight Simulation Loop (ticks every 1s)
 export async function tickSimulation() {
+  tickCount++;
   try {
     const [activeMissions] = await pool.query(
       "SELECT * FROM missions WHERE status NOT IN ('DOCKED', 'CANCELLED')"
@@ -220,7 +226,7 @@ export async function tickSimulation() {
       let droneStatus = drone.status;
 
       // Drain battery during active flight
-      if (missionStatus !== 'DOCKED' && missionStatus !== 'QUEUED') {
+      if (missionStatus !== 'QUEUED' && tickCount % TICKS_PER_BATTERY_PERCENT === 0) {
         droneBattery = Math.max(0, droneBattery - 1);
       }
 
@@ -318,9 +324,26 @@ export async function tickSimulation() {
           nextStatus = 'DOCKED';
           droneStatus = 'IDLE';
           droneBattery = 100; // recharge when docked
-          await pool.query("UPDATE incidents SET status = 'Resolved' WHERE id = ?", [incidentId]);
+          // Resolve only if a drone reached the incident; otherwise it needs a new dispatch
+          await pool.query(
+            "UPDATE incidents SET status = 'Resolved' WHERE id = ? AND status = 'On-Site Assistance'",
+            [incidentId]
+          );
+          await pool.query(
+            `UPDATE incidents SET status = 'Awaiting Dispatch' WHERE id = ? AND status = 'Units Responding'
+             AND NOT EXISTS (SELECT 1 FROM missions
+               WHERE incident_id = ? AND id <> ? AND status NOT IN ('DOCKED', 'CANCELLED'))`,
+            [incidentId, incidentId, missionId]
+          );
           await pool.query("UPDATE missions SET end_time = NOW() WHERE id = ?", [missionId]);
         }
+      }
+
+      if (nextStatus === 'ON_SCENE' && missionStatus !== 'ON_SCENE') {
+        await pool.query(
+          "UPDATE incidents SET status = 'On-Site Assistance' WHERE id = ? AND status = 'Units Responding'",
+          [incidentId]
+        );
       }
 
       await pool.query(
